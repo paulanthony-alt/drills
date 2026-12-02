@@ -1,4 +1,4 @@
-/* Chalk — app state, schedule, scoring and screens. Everything is saved on this device (localStorage). */
+/* Chalk — app state, schedule, scoring and screens. Saved in the browser, plus a private cloud copy when opened as a claude.ai page. */
 
 /* ---------------- utils ---------------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -29,7 +29,56 @@ function load() {
   try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return s; } catch (e) { /* storage blocked */ }
   return null;
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast('Couldn’t save on this device'); } }
+function save() {
+  if (!state) return;
+  state.savedAt = Date.now();
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* storage blocked: cloud copy still saves */ }
+  queueCloudSave();
+}
+
+/* Cloud copy: when this runs as a claude.ai page, progress is also kept in a private
+   per-person store, so it survives cleared browser data and works on any device. */
+const cloud = { doc: null, timer: null, writing: false, again: false };
+function queueCloudSave() {
+  if (!cloud.doc) return;
+  clearTimeout(cloud.timer);
+  cloud.timer = setTimeout(cloudWrite, 700);
+}
+async function cloudWrite() {
+  if (!cloud.doc) return;
+  if (cloud.writing) { cloud.again = true; return; }
+  cloud.writing = true;
+  try { await cloud.doc.set({ json: state ? JSON.stringify(state) : '', savedAt: state ? state.savedAt : Date.now() }); }
+  catch (e) { /* stays in the browser copy; next save retries */ }
+  cloud.writing = false;
+  if (cloud.again) { cloud.again = false; cloudWrite(); }
+}
+async function connectCloud() {
+  if (!window.claude || typeof window.claude.use !== 'function') return;
+  try {
+    const [db, user] = await Promise.all([window.claude.use('db'), window.claude.use('user')]);
+    if (!db || !user) return;
+    const id = await user.id();
+    if (!id) return;
+    const doc = db.doc(`data/users/${id}/chalk`);
+    const snap = await doc.get();
+    cloud.doc = doc;
+    const remote = snap.exists ? snap.data() : null;
+    const remoteState = remote && remote.json ? JSON.parse(remote.json) : null;
+    if (remoteState && remoteState.v === 1 && (!state || (remoteState.savedAt || 0) > (state.savedAt || 0))) {
+      state = remoteState;
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
+      if (!location.hash.startsWith('#run-')) route();
+    } else if (state) cloudWrite();
+  } catch (e) { /* offline or not signed in: browser copy only */ }
+}
+/* Two-tap confirm, since in-page dialogs aren't available everywhere. */
+function armed(b, label) {
+  if (b.dataset.armed === '1') return true;
+  const old = b.textContent; b.dataset.armed = '1'; b.textContent = label;
+  setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = old; } }, 3500);
+  return false;
+}
 function freshState(names, age, days, weeks) {
   return {
     v: 1, round: 1,
@@ -205,7 +254,7 @@ function renderToday() {
     if (done) { doneMin += d.min; doneCount++; } else if (!next) next = d;
     return `<li class="drill${done ? ' is-done' : ''}">
       <span class="drill-mark">${mark}</span>
-      <a class="drill-body" href="#drill/${d.id}"><span class="drill-title">${esc(d.name)}</span><span class="drill-meta">${esc(d.cat)} · ${d.min} min${d.metric.type === 'count' ? ` · ${d.metric.reps} reps` : ''}</span></a>
+      <a class="drill-body" href="#drill-${d.id}"><span class="drill-title">${esc(d.name)}</span><span class="drill-meta">${esc(d.cat)} · ${d.min} min${d.metric.type === 'count' ? ` · ${d.metric.reps} reps` : ''}</span></a>
       <button class="check" data-act="check" data-id="${d.id}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${esc(d.name)}"><span class="box">${ICON.check}</span></button></li>`;
   }).join('');
   const pct = acc ? Math.round((doneMin / acc) * 100) : 0;
@@ -219,12 +268,12 @@ function renderToday() {
   const rest = practiceToday ? '' : `<p class="rest-note">Rest day on the plan — next practice ${fmtDay(nextPracticeDate() || t)}. Practice anyway if you like.</p>`;
   const allDone = state.players.every((pl) => sessionDrills(k, pl.id).every((id) => isDone(k, pl.id, id)));
   const cta = next
-    ? `<a href="#run/${next.id}" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">Up next · ${esc(p.name)}</span><span>${esc(next.name)}</span></span>${ICON.arrow}</a>`
+    ? `<a href="#run-${next.id}" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">Up next · ${esc(p.name)}</span><span>${esc(next.name)}</span></span>${ICON.arrow}</a>`
     : `<a href="#finish" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">${allDone ? 'All drills done' : `${esc(p.name)} is done`}</span><span>Finish practice — write a note</span></span>${ICON.arrow}</a>`;
 
   screen(`
     <header class="pad top stack-16">
-      <div class="row-between eyebrow"><span>${fmtDay(t)}</span><span>Week ${weekOf(k)} of ${state.settings.weeks} · S${k + 1} <a href="#settings" class="gear" aria-label="Settings">${ICON.gear}</a></span></div>
+      <div class="row-between eyebrow"><span>${fmtDay(t)}</span><span>Week ${weekOf(k)} of ${state.settings.weeks} · S${k + 1} <a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></span></div>
       ${playerTabs()}
       <div class="stack-6">
         <span class="eyebrow">${esc(tpl.name)}</span>
@@ -273,7 +322,7 @@ function renderPlan() {
         const date = s.completed ? s.date : dates[k];
         const names = sessionDrills(k, state.players[0].id).filter((id) => id !== 'warmup' && id !== 'pickup').map((id) => DRILL[id].name);
         const detail = open ? `<div class="plan-detail">
-            ${state.players.map((pl) => `<div><span class="eyebrow">${esc(pl.name)}</span><ol>${sessionDrills(k, pl.id).map((id) => `<li><a href="#drill/${id}">${esc(DRILL[id].name)}</a>${isDone(k, pl.id, id) ? ' ✓' : ''}</li>`).join('')}</ol></div>`).join('')}
+            ${state.players.map((pl) => `<div><span class="eyebrow">${esc(pl.name)}</span><ol>${sessionDrills(k, pl.id).map((id) => `<li><a href="#drill-${id}">${esc(DRILL[id].name)}</a>${isDone(k, pl.id, id) ? ' ✓' : ''}</li>`).join('')}</ol></div>`).join('')}
             ${s.note ? `<p class="plan-note">“${esc(s.note)}”</p>` : ''}
             ${!s.completed && k !== cur ? `<button class="btn-secondary" data-act="runSession" data-k="${k}">Practice this one today</button>` : ''}
             ${k === cur ? `<a class="btn-secondary as-btn" href="#today">Open today’s practice</a>` : ''}
@@ -290,7 +339,7 @@ function renderPlan() {
   screen(`
     <div class="scroll">
       <header class="pad top stack-16">
-        <div class="row-between eyebrow"><span>${state.settings.weeks} weeks · ${state.settings.days.slice().sort().map((d) => DAY_NAMES[d]).join(' ')}</span><a href="#settings" class="gear" aria-label="Settings">${ICON.gear}</a></div>
+        <div class="row-between eyebrow"><span>${state.settings.weeks} weeks · ${state.settings.days.slice().sort().map((d) => DAY_NAMES[d]).join(' ')}</span><a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></div>
         <div class="stack-6"><h1 class="display">Week ${wk} of ${state.settings.weeks}.</h1>
         <p class="lede">Practices rotate <b>offense</b> → <b>defense</b> → <b>position day</b>. Missed a day? Nothing breaks — the next practice just waits for you.</p></div>
         <div><div class="drive"><div class="drive-fill" style="width:${pct}%"></div><div class="drive-marker" style="width:${pct}%"></div></div>
@@ -321,7 +370,7 @@ function renderDrills() {
       </header>
       <ul class="drills">${list.map((d) => `<li class="drill lib">
         <span class="drill-mark">${pad(d.min)}′</span>
-        <a class="drill-body" href="#drill/${d.id}"><span class="drill-title">${esc(d.name)}</span>
+        <a class="drill-body" href="#drill-${d.id}"><span class="drill-title">${esc(d.name)}</span>
           <span class="drill-meta">${esc(d.cat)} · Level ${d.level}${d.positions.length ? ' · ' + d.positions.join(' ') : ''}</span></a>
         <span class="chev" aria-hidden="true">${ICON.arrow}</span></li>`).join('') || '<li class="empty-row pad">No drills match.</li>'}</ul>
     </div>${navbar('drills')}`);
@@ -353,7 +402,7 @@ function renderDrill(id) {
         <a class="text-link" href="${yt}" target="_blank" rel="noopener">Watch real examples on YouTube ↗</a>
       </section>
     </div>
-    <div class="pad cta-wrap"><a href="#run/${d.id}" class="btn-primary">Start drill ${ICON.arrow}</a></div>`);
+    <div class="pad cta-wrap"><a href="#run-${d.id}" class="btn-primary">Start drill ${ICON.arrow}</a></div>`);
   mountDiagram($('[data-diagram]'), d.diagram);
 }
 
@@ -430,7 +479,7 @@ function renderRun(id) {
   if (r.showDiagram) mountDiagram($('[data-diagram]'), d.diagram);
   clearInterval(tickTimer);
   tickTimer = setInterval(() => {
-    if (!location.hash.startsWith('#run/') || !state.run) return clearInterval(tickTimer);
+    if (!location.hash.startsWith('#run-') || !state.run) return clearInterval(tickTimer);
     const c = $('#clock'); if (c) { const e = runElapsed(state.run); c.textContent = fmtClock(e); c.classList.toggle('over', e > d.min * 60); }
     const me2 = state.run.per[state.ui.player], lc = $('#lapClock');
     if (lc && me2 && me2.lapStart) lc.textContent = ((Date.now() - me2.lapStart) / 1000).toFixed(2);
@@ -455,7 +504,7 @@ function finishDrill() {
   }
   state.run = null; save();
   toast(saved ? `Saved ${saved === 1 ? 'one result' : 'both results'}` : 'Marked done');
-  go(r.sess != null ? '#today' : '#drill/' + d.id);
+  go(r.sess != null ? '#today' : '#drill-' + d.id);
 }
 
 /* ---------------- finish practice ---------------- */
@@ -495,7 +544,7 @@ function renderPlays() {
       </header>
       ${tab === 'book' ? `<div class="pad play-grid" style="padding-top:16px;padding-bottom:24px">
         <button class="play-card new" data-act="newPlay"><span class="plus">+</span><span>Draw a new play</span></button>
-        ${state.plays.map((p) => `<a class="play-card" href="#play/${p.id}">${playThumb(p)}<span>${esc(p.name)}</span></a>`).join('')}
+        ${state.plays.map((p) => `<a class="play-card" href="#play-${p.id}">${playThumb(p)}<span>${esc(p.name)}</span></a>`).join('')}
       </div>` : `<div class="pad" style="padding-top:14px;padding-bottom:24px" id="tree"></div>`}
     </div>${navbar('plays')}`);
   if (tab === 'tree') mountRouteTree($('#tree'), state.ui.route);
@@ -550,7 +599,7 @@ function renderProgress() {
   screen(`
     <div class="scroll pad top stack-26">
       <header class="stack-12">
-        <div class="row-between eyebrow"><span>${name} · ${POSITIONS[f.offense].name} / ${POSITIONS[f.defense].name}</span><a href="#settings" class="gear" aria-label="Settings">${ICON.gear}</a></div>
+        <div class="row-between eyebrow"><span>${name} · ${POSITIONS[f.offense].name} / ${POSITIONS[f.defense].name}</span><a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></div>
         ${playerTabs()}
         <h1 class="display">${sessionsDone ? `${sessionsDone} practice${sessionsDone === 1 ? '' : 's'} in.` : 'Just getting started.'}</h1>
         <p class="lede">${rs.length} drills logged${minutes ? `, ${Math.floor(minutes / 60) ? Math.floor(minutes / 60) + ' h ' : ''}${minutes % 60} min on the grass` : ''}. ${mover ? `${mover.name} has moved the most this week.` : rs.length ? 'Keep logging — trends show up after a week.' : 'Log drill results and the positions below fill in on their own.'}</p>
@@ -573,7 +622,7 @@ function renderProgress() {
       </section>
       <section class="stack-8">
         <div class="section-head"><h2>Recent results</h2><span>${rs.length} total</span></div>
-        ${recent.length ? `<ul class="results">${recent.map((r) => `<li><span class="mono">${fmtDay(r.date).slice(0, 6)}</span><a href="#drill/${r.drill}">${esc(DRILL[r.drill].name)}</a><span class="mono">${fmtResult(r)}</span></li>`).join('')}</ul>` : '<p class="fine">Nothing yet. Tap Done — save after a drill to log it.</p>'}
+        ${recent.length ? `<ul class="results">${recent.map((r) => `<li><span class="mono">${fmtDay(r.date).slice(0, 6)}</span><a href="#drill-${r.drill}">${esc(DRILL[r.drill].name)}</a><span class="mono">${fmtResult(r)}</span></li>`).join('')}</ul>` : '<p class="fine">Nothing yet. Tap Done — save after a drill to log it.</p>'}
       </section>
       <section class="stack-10" style="padding-bottom:24px">
         <div class="section-head"><h2>Your notes</h2><span>${notes.length}</span></div>
@@ -665,19 +714,26 @@ const ACTIONS = {
   newPlay: () => {
     const id = 'pl' + Date.now().toString(36);
     state.plays.unshift({ id, name: 'New play', updated: Date.now(), players: [{ k: 'qb', x: 50, y: 80 }, { k: 'o', x: 22, y: 70 }, { k: 'x', x: 22, y: 60 }], routes: [] });
-    save(); go('#play/' + id);
+    save(); go('#play-' + id);
   },
   dupPlay: (b) => {
     const src = state.plays.find((p) => p.id === b.dataset.id), id = 'pl' + Date.now().toString(36);
-    state.plays.unshift({ ...JSON.parse(JSON.stringify(src)), id, name: src.name + ' (copy)' }); save(); go('#play/' + id); toast('Copied');
+    state.plays.unshift({ ...JSON.parse(JSON.stringify(src)), id, name: src.name + ' (copy)' }); save(); go('#play-' + id); toast('Copied');
   },
-  delPlay: (b) => { if (!confirm('Delete this play?')) return; state.plays = state.plays.filter((p) => p.id !== b.dataset.id); save(); go('#plays'); },
-  export: () => {
-    const blob = new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `chalk-backup-${today()}.json`; a.click();
+  delPlay: (b) => { if (!armed(b, 'Tap again to delete')) return; state.plays = state.plays.filter((p) => p.id !== b.dataset.id); save(); go('#plays'); },
+  export: async () => {
+    const name = `chalk-backup-${today()}.json`, text = JSON.stringify(state, null, 1);
+    const dl = window.claude && window.claude.use ? await window.claude.use('downloads').catch(() => null) : null;
+    if (dl) { try { await dl.save({ filename: name, data: text }); } catch (e) { toast('Backup not saved'); } return; }
+    const blob = new Blob([text], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   },
-  reset: () => { if (!confirm('Erase all players, results, notes and plays on this phone?')) return; localStorage.removeItem(KEY); state = null; go('#setup'); }
+  reset: (b) => {
+    if (!armed(b, 'Tap again — this erases everything')) return;
+    try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ }
+    state = null; cloudWrite(); go('#setup');
+  }
 };
 function rep(kind) {
   const me = state.run.per[state.ui.player];
@@ -705,15 +761,17 @@ app.addEventListener('change', (e) => {
 let prevHash = '#drills', lastHash = null;
 function backHref() { return prevHash && prevHash !== location.hash ? prevHash : '#today'; }
 function route() {
-  if (location.hash !== lastHash) { if (lastHash && !lastHash.startsWith('#run') && !lastHash.startsWith('#settings')) prevHash = lastHash; lastHash = location.hash; }
+  if (location.hash !== lastHash) { if (lastHash && !lastHash.startsWith('#run') && !lastHash.startsWith('#team')) prevHash = lastHash; lastHash = location.hash; }
   if (!state) { if (location.hash !== '#setup') history.replaceState(null, '', '#setup'); return renderSetup(); }
-  const [name, arg] = (location.hash || '#today').slice(1).split('/');
+  const h = (location.hash || '#today').slice(1), cut = h.indexOf('-');
+  const name = cut < 0 ? h : h.slice(0, cut), arg = cut < 0 ? '' : h.slice(cut + 1);
   if (name !== 'run') clearInterval(tickTimer);
   ({ today: renderToday, plan: renderPlan, drills: renderDrills, drill: () => renderDrill(arg), run: () => renderRun(arg),
-     finish: renderFinish, plays: renderPlays, play: () => renderPlay(arg), progress: renderProgress, settings: renderSettings,
+     finish: renderFinish, plays: renderPlays, play: () => renderPlay(arg), progress: renderProgress, team: renderSettings,
      setup: () => go('#today') }[name] || renderToday)();
 }
 addEventListener('hashchange', route);
 route();
+connectCloud();
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (window === window.top && 'serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
