@@ -26,8 +26,15 @@ const fmtClock = (s) => `${pad(Math.floor(s / 60))}:${pad(Math.floor(s % 60))}`;
 const KEY = 'chalk.v1';
 let state = load();
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return s; } catch (e) { /* storage blocked */ }
+  try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return migrate(s); } catch (e) { /* storage blocked */ }
   return null;
+}
+/* Older saves planned practices on set weekdays; now it's just a count, run whenever. */
+function migrate(s) {
+  const st = s.settings || (s.settings = {});
+  if (!st.practices) st.practices = st.weeks && st.days ? st.weeks * Math.max(1, st.days.length) : 30;
+  delete st.days; delete st.weeks;
+  return s;
 }
 function save() {
   if (!state) return;
@@ -66,7 +73,7 @@ async function connectCloud() {
     const remote = snap.exists ? snap.data() : null;
     const remoteState = remote && remote.json ? JSON.parse(remote.json) : null;
     if (remoteState && remoteState.v === 1 && (!state || (remoteState.savedAt || 0) > (state.savedAt || 0))) {
-      state = remoteState;
+      state = migrate(remoteState);
       try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
       if (!location.hash.startsWith('#run-')) route();
     } else if (state) cloudWrite();
@@ -79,11 +86,11 @@ function armed(b, label) {
   setTimeout(() => { if (b.isConnected) { b.dataset.armed = ''; b.textContent = old; } }, 3500);
   return false;
 }
-function freshState(names, age, days, weeks) {
+function freshState(names, age, practices) {
   return {
     v: 1, round: 1,
     players: names.map((n, i) => ({ id: 'p' + (i + 1), name: n, age, override: { offense: null, defense: null } })),
-    settings: { days, weeks, start: today() },
+    settings: { practices, start: today() },
     sessions: {}, results: [], cur: null, run: null,
     plays: PRESET_PLAYS.map((p, i) => ({ ...JSON.parse(JSON.stringify(p)), id: 'pl' + (i + 1), updated: Date.now() })),
     ui: { player: 'p1', side: 'all', pos: null, playsTab: 'book', route: 2, planOpen: null }
@@ -92,31 +99,14 @@ function freshState(names, age, days, weeks) {
 const P = (pid) => state.players.find((p) => p.id === pid);
 
 /* ---------------- schedule ---------------- */
-const perWeek = () => Math.max(1, state.settings.days.length);
-const totalSessions = () => state.settings.weeks * perWeek();
-const weekOf = (k) => Math.floor(k / perWeek()) + 1;
-const phaseOf = (k) => { const w = weekOf(k); return PHASES.findIndex((p) => w >= p.weeks[0] && w <= p.weeks[1]); };
+const totalSessions = () => state.settings.practices;
+/* Phases by how far through the program you are: first 30% fundamentals, then building, then game ready. */
+const phaseOf = (k) => { const f = k / totalSessions(); return f < 0.3 ? 0 : f < 0.7 ? 1 : 2; };
 const tplOf = (k) => ROTATION[k % ROTATION.length];
 function currentIndex() {
   if (state.cur != null && !(state.sessions[state.cur] || {}).completed) return state.cur;
   for (let k = 0; k < totalSessions(); k++) if (!(state.sessions[k] || {}).completed) return k;
   return totalSessions();
-}
-const isPracticeDay = (d) => state.settings.days.includes(d.getDay());
-function plannedDates() {
-  const out = {}, d = new Date(); d.setHours(12);
-  let k = currentIndex(), guard = 0;
-  while (k < totalSessions() && guard++ < 800) {
-    if (state.sessions[k] && state.sessions[k].completed) { k++; continue; }
-    if (isPracticeDay(d)) { out[k] = iso(d); k++; }
-    d.setDate(d.getDate() + 1);
-  }
-  return out;
-}
-function nextPracticeDate() {
-  const d = new Date(); d.setHours(12);
-  for (let i = 0; i < 8; i++) { if (isPracticeDay(d)) return iso(d); d.setDate(d.getDate() + 1); }
-  return null;
 }
 function sessionDrills(k, pid) {
   const s = state.sessions[k];
@@ -204,8 +194,8 @@ function toast(msg) {
 function screen(html, cls = '') { app.innerHTML = `<section class="screen is-active ${cls}">${html}</section>`; app.scrollTop = 0; }
 
 /* ---------------- setup (first run) ---------------- */
+const PRACTICE_OPTIONS = [18, 24, 30, 36, 45];
 function renderSetup() {
-  const days = [1, 3, 6];
   screen(`
     <div class="scroll">
     <header class="pad top stack-16">
@@ -218,25 +208,21 @@ function renderSetup() {
     <form class="pad stack-16" id="setupForm" style="padding-top:24px;padding-bottom:32px">
       <div class="stack-8">
         <h1 class="display">Nothing on the field yet.</h1>
-        <p class="lede" style="font-size:15px;line-height:1.5">Tell me who’s playing and which days you can practice. You’ll get a ten-week plan that rotates offense, defense and position days.</p>
+        <p class="lede" style="font-size:15px;line-height:1.5">Tell me who’s playing. You’ll get a run of practices that rotates offense, defense and position days. No set schedule: open the next one whenever you get outside.</p>
       </div>
       <div class="two-col">
         <label class="fld"><span>Twin one</span><input name="n1" required maxlength="16" placeholder="Name" autocomplete="off"></label>
         <label class="fld"><span>Twin two</span><input name="n2" required maxlength="16" placeholder="Name" autocomplete="off"></label>
       </div>
       <label class="fld" style="max-width:120px"><span>Age</span><input name="age" type="number" min="5" max="18" value="10"></label>
-      <fieldset class="fld"><legend>Practice days</legend>
-        <div class="chips">${DAY_NAMES.map((d, i) => `<label class="chip"><input type="checkbox" name="day" value="${i}" ${days.includes(i) ? 'checked' : ''}><span>${d}</span></label>`).join('')}</div>
-      </fieldset>
+      <label class="fld" style="max-width:200px"><span>How many practices</span><select name="practices">${PRACTICE_OPTIONS.map((n) => `<option value="${n}" ${n === 30 ? 'selected' : ''}>${n} practices</option>`).join('')}</select></label>
       <button class="btn-primary" type="submit">Build the first practice ${ICON.arrow}</button>
       <p class="fine">Everything stays on this phone. Back it up from Settings any time.</p>
     </form></div>`);
   $('#setupForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const days = f.getAll('day').map(Number);
-    if (!days.length) { toast('Pick at least one practice day'); return; }
-    state = freshState([f.get('n1').trim(), f.get('n2').trim()], Number(f.get('age')) || 10, days, 10);
+    state = freshState([f.get('n1').trim(), f.get('n2').trim()], Number(f.get('age')) || 10, Number(f.get('practices')) || 30);
     save(); location.hash = '#today'; route();
   });
 }
@@ -264,8 +250,7 @@ function renderToday() {
     const f = focusPositions(pid);
     focus = `Built around ${esc(p.name)}’s ${f.auto ? 'best fits' : 'chosen positions'}: ${POSITIONS[f.offense].name} and ${POSITIONS[f.defense].name}.`;
   }
-  const t = today(), practiceToday = isPracticeDay(new Date()) || (state.sessions[k] && state.sessions[k].started === t);
-  const rest = practiceToday ? '' : `<p class="rest-note">Rest day on the plan — next practice ${fmtDay(nextPracticeDate() || t)}. Practice anyway if you like.</p>`;
+  const t = today();
   const allDone = state.players.every((pl) => sessionDrills(k, pl.id).every((id) => isDone(k, pl.id, id)));
   const cta = next
     ? `<a href="#run-${next.id}" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">Up next · ${esc(p.name)}</span><span>${esc(next.name)}</span></span>${ICON.arrow}</a>`
@@ -273,12 +258,12 @@ function renderToday() {
 
   screen(`
     <header class="pad top stack-16">
-      <div class="row-between eyebrow"><span>${fmtDay(t)}</span><span>Week ${weekOf(k)} of ${state.settings.weeks} · S${k + 1} <a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></span></div>
+      <div class="row-between eyebrow"><span>${fmtDay(t)}</span><span>Practice ${k + 1} of ${totalSessions()} <a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></span></div>
       ${playerTabs()}
       <div class="stack-6">
         <span class="eyebrow">${esc(tpl.name)}</span>
         <h1 class="display">${esc(tpl.headline)}</h1>
-        <p class="lede">${focus}</p>${rest}
+        <p class="lede">${focus}</p>
       </div>
     </header>
     <div class="pad" style="padding-top:18px;padding-bottom:6px" aria-label="Session progress">
@@ -290,14 +275,14 @@ function renderToday() {
       <div class="row-between mono small-meta"><span>${doneMin} of ${acc} min</span><span>${doneCount}/${drills.length} drills</span></div>
     </div>
     <ol class="drills scroll">${rows}
-      <li class="list-foot"><a href="#finish">Finish practice early</a><a href="#plan">See the whole plan</a></li></ol>
+      <li class="list-foot"><a href="#finish">Finish practice early</a><a href="#plan">Pick a different practice</a></li></ol>
     <div class="pad cta-wrap">${cta}</div>
     ${navbar('today')}`);
 }
 function renderComplete() {
   screen(`
     <div class="scroll pad top stack-16">
-      <span class="eyebrow">${state.settings.weeks} weeks · ${totalSessions()} practices</span>
+      <span class="eyebrow">${totalSessions()} practices</span>
       <h1 class="display">The whole plan is done.</h1>
       <p class="lede">That’s a full season of fundamentals. Check Progress for where each twin ended up, then run it back — the position days will lean even harder into what they’re best at.</p>
       <button class="btn-primary" data-act="newRound">Start round ${state.round + 1} ${ICON.arrow}</button>
@@ -307,45 +292,45 @@ function renderComplete() {
 
 /* ---------------- plan ---------------- */
 function renderPlan() {
-  const cur = currentIndex(), dates = plannedDates(), total = totalSessions();
-  const doneCount = Object.values(state.sessions).filter((s) => s.completed).length;
+  const cur = currentIndex(), total = totalSessions();
+  const doneCount = Object.values(state.sessions).filter((x) => x.completed).length;
   const pct = Math.round((doneCount / total) * 100);
-  const wk = Math.min(state.settings.weeks, weekOf(Math.min(cur, total - 1)));
   let html = '';
-  for (let w = 1; w <= state.settings.weeks; w++) {
-    const ks = []; for (let k = (w - 1) * perWeek(); k < w * perWeek(); k++) ks.push(k);
-    const ph = PHASES[Math.max(0, phaseOf(ks[0]))];
-    html += `<section class="plan-week"><div class="section-head pad-x"><h2>Week ${w}</h2><span>${ph.name}</span></div><ul class="plan-list">` +
+  PHASES.forEach((ph, pi) => {
+    const ks = []; for (let k = 0; k < total; k++) if (phaseOf(k) === pi) ks.push(k);
+    if (!ks.length) return;
+    html += `<section class="plan-week"><div class="section-head pad-x"><h2>${ph.name}</h2><span>S${ks[0] + 1}–S${ks[ks.length - 1] + 1}</span></div><p class="fine pad" style="padding-top:8px;padding-bottom:4px">${ph.about}</p><ul class="plan-list">` +
       ks.map((k) => {
-        const s = state.sessions[k] || {}, tpl = TEMPLATES[tplOf(k)], open = state.ui.planOpen === k;
-        const status = s.completed ? 'done' : k === cur ? 'now' : 'later';
-        const date = s.completed ? s.date : dates[k];
+        const x = state.sessions[k] || {}, tpl = TEMPLATES[tplOf(k)], open = state.ui.planOpen === k;
+        const status = x.completed ? 'done' : k === cur ? 'now' : 'later';
+        const when = x.completed ? 'Done ' + fmtDay(x.date) : x.started ? 'Started ' + fmtDay(x.started) : '';
         const names = sessionDrills(k, state.players[0].id).filter((id) => id !== 'warmup' && id !== 'pickup').map((id) => DRILL[id].name);
+        const what = tplOf(k) === 'C' ? 'personalised per twin' : names.slice(0, 3).join(', ');
         const detail = open ? `<div class="plan-detail">
             ${state.players.map((pl) => `<div><span class="eyebrow">${esc(pl.name)}</span><ol>${sessionDrills(k, pl.id).map((id) => `<li><a href="#drill-${id}">${esc(DRILL[id].name)}</a>${isDone(k, pl.id, id) ? ' ✓' : ''}</li>`).join('')}</ol></div>`).join('')}
-            ${s.note ? `<p class="plan-note">“${esc(s.note)}”</p>` : ''}
-            ${!s.completed && k !== cur ? `<button class="btn-secondary" data-act="runSession" data-k="${k}">Practice this one today</button>` : ''}
-            ${k === cur ? `<a class="btn-secondary as-btn" href="#today">Open today’s practice</a>` : ''}
+            ${x.note ? `<p class="plan-note">“${esc(x.note)}”</p>` : ''}
+            ${!x.completed && k !== cur ? `<button class="btn-secondary" data-act="runSession" data-k="${k}">Do this one next</button>` : ''}
+            ${k === cur ? `<a class="btn-secondary as-btn" href="#today">Open this practice</a>` : ''}
           </div>` : '';
         return `<li class="plan-row is-${status}${open ? ' open' : ''}">
           <button class="plan-btn" data-act="planOpen" data-k="${k}" aria-expanded="${open}">
             <span class="drill-mark">S${k + 1}</span>
             <span class="drill-body"><span class="drill-title">${esc(tpl.name)}${status === 'now' ? ' <em class="pill">Next up</em>' : ''}</span>
-              <span class="drill-meta">${date ? fmtDay(date) : '—'}${tplOf(k) === 'C' ? ' · personalised per twin' : ' · ' + esc(names.slice(0, 3).join(', '))}</span></span>
+              <span class="drill-meta">${esc([when, what].filter(Boolean).join(' · '))}</span></span>
             <span class="plan-state" aria-label="${status === 'done' ? 'Done' : status === 'now' ? 'Next' : 'Upcoming'}">${status === 'done' ? `<span class="box filled">${ICON.check}</span>` : status === 'now' ? '<span class="dot"></span>' : ''}</span>
           </button>${detail}</li>`;
       }).join('') + `</ul></section>`;
-  }
+  });
   screen(`
     <div class="scroll">
       <header class="pad top stack-16">
-        <div class="row-between eyebrow"><span>${state.settings.weeks} weeks · ${state.settings.days.slice().sort().map((d) => DAY_NAMES[d]).join(' ')}</span><a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></div>
-        <div class="stack-6"><h1 class="display">Week ${wk} of ${state.settings.weeks}.</h1>
-        <p class="lede">Practices rotate <b>offense</b> → <b>defense</b> → <b>position day</b>. Missed a day? Nothing breaks — the next practice just waits for you.</p></div>
+        <div class="row-between eyebrow"><span>${total} practices · whenever you can</span><a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></div>
+        <div class="stack-6"><h1 class="display">${cur < total ? `Practice ${cur + 1} of ${total}.` : 'All done.'}</h1>
+        <p class="lede">No set days. Open the next practice whenever you get outside, or tap any practice below to do that one instead. They rotate <b>offense</b> → <b>defense</b> → <b>position day</b>.</p></div>
         <div><div class="drive"><div class="drive-fill" style="width:${pct}%"></div><div class="drive-marker" style="width:${pct}%"></div></div>
         <div class="row-between mono small-meta"><span>${doneCount} of ${total} practices</span><span>${pct}%</span></div></div>
       </header>
-      <div style="padding-top:12px;padding-bottom:24px">${html}</div>
+      <div style="padding-top:4px;padding-bottom:24px">${html}</div>
     </div>${navbar('plan')}`);
 }
 
@@ -587,12 +572,11 @@ function renderProgress() {
         <span class="fit-bar"><i style="width:${x.fit ?? 0}%"></i></span><span class="mono fit-num">${x.fit ?? '—'}</span></div>`).join('')}</div>`;
   };
   // weekly average score since the start date
-  const start = parseISO(state.settings.start), nW = state.settings.weeks;
-  const weeks = Array.from({ length: nW }, () => []);
-  rs.forEach((r) => { const w = Math.floor((parseISO(r.date) - start) / (7 * 864e5)); if (w >= 0 && w < nW) weeks[w].push(r.score); });
-  const curW = clamp(Math.floor((parseISO(today()) - start) / (7 * 864e5)), 0, nW - 1);
-  const bars = weeks.map((a, i) => { const v = a.length ? Math.round(avg(a)) : null;
-    return `<div class="bar${i === curW ? ' now' : ''}">${v ?? ''}<i style="height:${v ?? 0}px"></i></div>`; }).join('');
+  const byDay = {};
+  rs.forEach((r) => { (byDay[r.date] = byDay[r.date] || []).push(r.score); });
+  const dayKeys = Object.keys(byDay).sort().slice(-10), nW = Math.max(dayKeys.length, 1);
+  const bars = dayKeys.map((dk, i) => { const v = Math.round(avg(byDay[dk]));
+    return `<div class="bar${i === dayKeys.length - 1 ? ' now' : ''}">${v}<i style="height:${v}px"></i></div>`; }).join('');
   const notes = Object.entries(state.sessions).filter(([, s]) => s.note).sort((a, b) => (b[1].date || '').localeCompare(a[1].date || ''));
   const recent = rs.slice(-8).reverse();
   const name = esc(p.name);
@@ -610,9 +594,9 @@ function renderProgress() {
         ${fitBlock('offense')}${fitBlock('defense')}
       </section>
       <section class="stack-12">
-        <div class="section-head"><h2>Average score by week</h2><span>0–100</span></div>
-        <div class="bars" style="grid-template-columns:repeat(${nW},1fr)" role="img" aria-label="Average score by week">${bars}</div>
-        <div class="bar-axis" style="grid-template-columns:repeat(${nW},1fr)">${weeks.map((_, i) => `<span${i === curW ? ' class="cur"' : ''}>W${i + 1}</span>`).join('')}</div>
+        <div class="section-head"><h2>Average score by practice</h2><span>last ${dayKeys.length || 0} · 0–100</span></div>
+        ${dayKeys.length ? `<div class="bars" style="grid-template-columns:repeat(${nW},1fr)" role="img" aria-label="Average score by practice day">${bars}</div>
+        <div class="bar-axis" style="grid-template-columns:repeat(${nW},1fr)">${dayKeys.map((dk, i) => `<span${i === dayKeys.length - 1 ? ' class="cur"' : ''}>${dk.slice(8)}/${dk.slice(5, 7)}</span>`).join('')}</div>` : '<p class="fine">Bars show up after the first logged drill.</p>'}
       </section>
       <section>
         <div class="section-head"><h2>Skills</h2><span>Level 1–5</span></div>
@@ -641,11 +625,8 @@ function renderSettings() {
       ${state.players.map((p, i) => `<div class="two-col">
         <label class="fld"><span>Twin ${i + 1}</span><input data-set="name" data-pid="${p.id}" value="${esc(p.name)}" maxlength="16"></label>
         <label class="fld" style="max-width:90px"><span>Age</span><input data-set="age" data-pid="${p.id}" type="number" min="5" max="18" value="${p.age}"></label></div>`).join('')}
-      <fieldset class="fld"><legend>Practice days</legend>
-        <div class="chips">${DAY_NAMES.map((d, i) => `<label class="chip"><input type="checkbox" data-set="day" value="${i}" ${s.days.includes(i) ? 'checked' : ''}><span>${d}</span></label>`).join('')}</div>
-        <span class="fine">Changing days re-spaces the plan. Finished practices stay finished.</span>
-      </fieldset>
-      <label class="fld" style="max-width:160px"><span>Program length</span><select data-set="weeks">${[6, 8, 10, 12].map((w) => `<option value="${w}" ${s.weeks === w ? 'selected' : ''}>${w} weeks</option>`).join('')}</select></label>
+      <label class="fld" style="max-width:200px"><span>How many practices</span><select data-set="practices">${PRACTICE_OPTIONS.concat(PRACTICE_OPTIONS.includes(s.practices) ? [] : [s.practices]).sort((a, b) => a - b).map((n) => `<option value="${n}" ${s.practices === n ? 'selected' : ''}>${n} practices</option>`).join('')}</select>
+        <span class="fine">Finished practices stay finished. Changing this shifts when the harder drills start.</span></label>
       <div class="stack-8"><div class="section-head"><h2>Backup</h2><span>this phone only</span></div>
         <p class="fine">Data lives in this browser. Download a backup now and then, or to move to another phone.</p>
         <div class="row-gap"><button class="btn-secondary" data-act="export">Download backup</button>
@@ -657,17 +638,12 @@ function renderSettings() {
     const k = el.dataset.set;
     if (k === 'name') P(el.dataset.pid).name = el.value.trim() || P(el.dataset.pid).name;
     if (k === 'age') P(el.dataset.pid).age = Number(el.value) || 10;
-    if (k === 'day') {
-      const days = [...app.querySelectorAll('[data-set="day"]:checked')].map((x) => Number(x.value));
-      if (!days.length) { el.checked = true; toast('Keep at least one day'); return; }
-      s.days = days;
-    }
-    if (k === 'weeks') s.weeks = Number(el.value);
+    if (k === 'practices') s.practices = Number(el.value);
     save(); toast('Saved');
   }));
   $('#importFile').addEventListener('change', async (e) => {
     const file = e.target.files[0]; if (!file) return;
-    try { const data = JSON.parse(await file.text()); if (data.v !== 1 || !data.players) throw 0; state = data; save(); toast('Backup restored'); go('#today'); }
+    try { const data = JSON.parse(await file.text()); if (data.v !== 1 || !data.players) throw 0; state = migrate(data); save(); toast('Backup restored'); go('#today'); }
     catch (err) { toast('That file isn’t a Chalk backup'); }
   });
 }
@@ -681,7 +657,7 @@ const ACTIONS = {
     s.done[pid][b.dataset.id] = !s.done[pid][b.dataset.id]; save(); route();
   },
   planOpen: (b) => { const k = +b.dataset.k; state.ui.planOpen = state.ui.planOpen === k ? null : k; save(); route(); },
-  runSession: (b) => { state.cur = +b.dataset.k; state.ui.planOpen = null; save(); go('#today'); toast(`S${state.cur + 1} is now today’s practice`); },
+  runSession: (b) => { state.cur = +b.dataset.k; state.ui.planOpen = null; save(); go('#today'); toast(`S${state.cur + 1} is up next`); },
   side: (b) => { state.ui.side = b.dataset.side; save(); route(); },
   pos: (b) => { state.ui.pos = b.dataset.pos || null; save(); route(); },
   yes: () => rep('c'), no: () => rep('d'),

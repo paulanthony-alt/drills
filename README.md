@@ -10,10 +10,10 @@ No build step, no server, no account — everything is saved in the browser on t
 - **Today** — the next practice on the plan, per twin. Tap a drill to watch its example,
   then *Up next* opens on-field mode: a clock, big tap counters (caught/dropped, made/missed),
   a stopwatch for timed sprints, or a 1–5 form rating. Both twins are logged on one screen.
-- **Plan** — a 10-week program (length and practice days are adjustable). Practices rotate
+- **Plan** — a run of practices (30 by default, adjustable) with no set days: open the next
+  one whenever you get outside, or tap any practice to do that one next. Practices rotate
   **Offense day → Defense day → Position day**, and the drills get harder across three
-  phases: Fundamentals (wk 1–3), Building (4–7), Game ready (8–10). Missed days don't break
-  anything; the next practice just waits. Any future practice can be pulled forward.
+  phases: Fundamentals (first 30%), Building (next 40%), Game ready (the rest).
 - **Drills** — 31 offensive, defensive, warm-up and speed drills, filterable by side and
   position. Each one has an animated diagram with step-by-step captions (play / ½× slow-mo /
   replay), steps, coaching cues, and a link to real video examples.

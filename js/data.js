@@ -375,11 +375,11 @@ DRILLS.forEach((d) => {
 const DRILL = Object.fromEntries(DRILLS.map((d) => [d.id, d]));
 
 /* ---------------- schedule ----------------
-   Sessions rotate A → B → C. The phase changes the drills as the weeks go on. */
+   Sessions rotate A → B → C. The phase changes the drills as the program goes on (see phaseOf in app.js). */
 const PHASES = [
-  { name: 'Fundamentals', weeks: [1, 3], about: 'Learn the right way to do it. Slow is fine.' },
-  { name: 'Building',     weeks: [4, 7], about: 'Same skills, more speed and new routes.' },
-  { name: 'Game ready',   weeks: [8, 99], about: 'Deep balls, double moves and live 1-on-1s.' }
+  { name: 'Fundamentals', about: 'Learn the right way to do it. Slow is fine.' },
+  { name: 'Building', about: 'Same skills, more speed and new routes.' },
+  { name: 'Game ready', about: 'Deep balls, double moves and live 1-on-1s.' }
 ];
 
 const TEMPLATES = {
