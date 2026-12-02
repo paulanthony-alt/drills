@@ -331,3 +331,30 @@ textarea::placeholder,.fld input::placeholder{color:#6B6E64}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 fieldset.fld .chips{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
 fieldset.fld .chip span{min-width:0;padding:0}
+
+/* together: one practice, both twins */
+.team-row{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:10px;font-size:15px;font-weight:600}
+.team-row small{font-family:var(--mono);font-size:11px;font-weight:400;color:var(--ink-2);margin-left:5px}
+.team-row i{font-style:normal;font-family:var(--serif);font-weight:400;color:var(--ink-2);margin:0 10px}
+.team-row .mono{font-size:11px;font-weight:400;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-2)}
+.drill-tag{font-family:var(--mono);font-size:11px;color:var(--pylon)}
+.duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.duo-col{display:flex;flex-direction:column;gap:8px;min-width:0}
+.duo-name{font-size:15px;font-weight:600;color:var(--chalk)}
+.duo-name .mono{font-size:11px;font-weight:400;color:var(--chalk-3)}
+.duo .counter{height:112px;width:100%}
+.duo .counter.short{height:70px;flex-direction:row;align-items:center}
+.duo .counter.short b{font-size:30px}
+.duo .throws{gap:2px;height:12px}
+.duo .laps{font-size:12px;gap:4px 10px}
+.vs-note{margin:0;font-size:14px;line-height:1.45;color:var(--chalk-2);border-left:3px solid var(--pylon-on-dark);padding:2px 0 2px 12px}
+.vs-note b{color:var(--chalk)}
+.fine-dark{margin:0;font-size:12.5px;line-height:1.45;color:var(--chalk-3)}
+.rating button{height:58px;justify-content:center;align-items:center}
+.vs-table{display:flex;flex-direction:column}
+.vs-row{display:grid;grid-template-columns:minmax(0,1fr) 72px 72px;align-items:center;min-height:40px;border-bottom:1px solid var(--line)}
+.vs-row span:first-child{font-family:var(--serif);font-size:17px}
+.vs-row span+span{text-align:center;font-size:14px;color:var(--ink-2)}
+.vs-row span.me{color:var(--ink)}
+.vs-row span.lead{font-weight:600;color:var(--ink);box-shadow:inset 0 -2px 0 var(--pylon)}
+.vs-head span{font-family:var(--sans)!important;font-size:12px!important;font-weight:600;color:var(--ink-2)}

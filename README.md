@@ -7,9 +7,11 @@ No build step, no server, no account — everything is saved in the browser on t
 
 ## What's in it
 
-- **Today** — the next practice on the plan, per twin. Tap a drill to watch its example,
-  then *Up next* opens on-field mode: a clock, big tap counters (caught/dropped, made/missed),
-  a stopwatch for timed sprints, or a 1–5 form rating. Both twins are logged on one screen.
+- **Today** — the next practice, shared by both twins: one checklist, since they practice
+  together. Tap a drill to watch its example, then *Up next* opens on-field mode with a clock
+  and both twins side by side: caught/dropped counters for each, two stopwatches so they can
+  race, or a 1–5 form rating for each. Twin-vs-twin drills say who attacks, who defends and
+  whose result to log.
 - **Plan** — a run of practices (30 by default, adjustable) with no set days: open the next
   one whenever you get outside, or tap any practice to do that one next. Practices rotate
   **Offense day → Defense day → Position day**, and the drills get harder across three
@@ -19,10 +21,10 @@ No build step, no server, no account — everything is saved in the browser on t
   replay), steps, coaching cues, and a link to real video examples.
 - **Plays** — a drawing board for pickup games (drag from a player to draw a route; corners
   snap sharp; *Run play* animates everyone), six starter plays, and an animated 1–9 route tree.
-- **Progress** — skill levels, weekly score chart, recent results, practice notes, and
+- **Progress** — a side-by-side skill comparison, each twin's skill levels, weekly score chart, recent results, practice notes, and
   **best positions**: every result feeds skill scores (hands, routes, speed, coverage…), each
-  position weights those skills, and the top offensive/defensive fit picks that twin's
-  Position-day drills automatically. You can override the focus position.
+  position weights those skills, and Position day picks one drill for each twin's best
+  offensive position plus a defensive one; both twins do all of them. You can override the focus position.
 
 ## Files
 

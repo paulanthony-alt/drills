@@ -118,7 +118,7 @@ const DRILLS = [
       { k: 'ball', kf: [[1.2, 61, 59], [2.8, 40, 13]] }],
       caps: [[0, 'Run full speed'], [1.2, 'Look back over the inside shoulder'], [2.4, 'Pinkies together, catch in front']] } },
 
-  { id: 'release', name: 'Stance and release', side: 'offense', cat: 'Routes', level: 1, min: 6,
+  { id: 'release', versus: 'One twin runs the release, the other jams at the line. Log the receiver, then switch.', name: 'Stance and release', side: 'offense', cat: 'Routes', level: 1, min: 6,
     skills: ['routes', 'footwork'], positions: ['WR'], equip: 'A partner (or cone) on the line',
     summary: 'Get off the line clean when someone is right in front of you.',
     steps: ['Stance: inside foot up, knees bent, eyes on the ball.', 'Jab one big step one way.', 'Swipe the defender’s hands down with the other arm.', 'Release the other way and get vertical fast. 6 each side.'],
@@ -191,7 +191,7 @@ const DRILLS = [
       caps: [[0, 'Take the snap'], [0.4, 'One, two, three — big first step'], [1.4, 'Plant, set, throw on time']] } },
 
   /* ---------------- running back ---------------- */
-  { id: 'handoff', name: 'Handoff exchange', side: 'offense', cat: 'Ball carrying', level: 1, min: 6,
+  { id: 'handoff', versus: 'Take turns as QB and running back. Log the running back, then switch.', name: 'Handoff exchange', side: 'offense', cat: 'Ball carrying', level: 1, min: 6,
     skills: ['security'], positions: ['RB', 'QB'], equip: 'A football, two people',
     summary: 'Make a pocket, let the ball come to you, clamp down.',
     steps: ['Running back makes a pocket: inside elbow up, other hand low, palm up.', 'Eyes look up the field, not at the ball.', 'QB places the ball in the pocket.', 'Clamp down with both hands and run through. 15 handoffs.'],
@@ -233,7 +233,7 @@ const DRILLS = [
       { k: 'o', label: '1', kf: [[0, 50, 64], [1.1, 50, 38], [1.4, 47, 34], [2.8, 80, 10]] }],
       caps: [[0, 'Run straight at him'], [0.8, 'Short, choppy steps'], [1.3, 'Plant and explode the other way']] } },
 
-  { id: 'mirrorblock', name: 'Mirror blocking', side: 'offense', cat: 'Line play', level: 1, min: 6,
+  { id: 'mirrorblock', versus: 'One twin blocks, the other rushes holding the pad. Log the blocker, then switch.', name: 'Mirror blocking', side: 'offense', cat: 'Line play', level: 1, min: 6,
     skills: ['line', 'footwork'], positions: ['OL', 'DL'], equip: 'A pillow or pad held by the rusher',
     summary: 'Stay in front of the rusher. Hands inside, short steps, no crossing feet.',
     steps: ['Blocker in a low stance facing the partner.', 'Partner moves side to side holding a pad.', 'Blocker slides to stay square in front — hands inside on the pad.', '15 seconds per rep, 6 reps. Switch roles.'],
@@ -254,7 +254,7 @@ const DRILLS = [
       { k: 'x', label: '1', kf: [[0, 50, 50], [2, 50, 22], [2.2, 50, 21], [3.4, 28, 40]] }],
       caps: [[0, 'Low, weight on the balls of the feet'], [0.4, 'Backpedal: shoulders over toes'], [2, 'Coach points: plant and break at 45°']] } },
 
-  { id: 'mirror', name: 'Mirror drill', side: 'defense', cat: 'Coverage', level: 1, min: 6,
+  { id: 'mirror', versus: 'One twin attacks, the other defends. Log the defender, then switch.', name: 'Mirror drill', side: 'defense', cat: 'Coverage', level: 1, min: 6,
     skills: ['coverage', 'footwork'], positions: ['CB', 'LB', 'S'], equip: '4 cones: a 10-yard-wide lane',
     summary: 'Twin vs twin. Offense tries to slip past, defense shuffles and stays in front.',
     steps: ['Offense stands on one line, defense 3 yards away on the other.', 'Offense shuffles, fakes and sprints side to side between the cones.', 'Defense shuffles to stay nose-to-nose — no crossing feet.', '10 seconds a rep. 8 reps, then switch.'],
@@ -265,7 +265,7 @@ const DRILLS = [
         { k: 'x', label: 'D', kf: [[0, 50, 32], [0.25, 50, 32], [1.25, 69, 32], [1.85, 61, 32], [2.85, 30, 32], [3.85, 55, 32], [4.6, 50, 32]] }],
       caps: [[0, 'Offense tries to get past'], [1, 'Defense shuffles — never crosses the feet'], [2.6, 'Eyes on the hips']] } },
 
-  { id: 'swat', name: 'Point and swat', side: 'defense', cat: 'Coverage', level: 2, min: 6,
+  { id: 'swat', versus: 'One twin runs the route, the other covers. Log the defender, then switch.', name: 'Point and swat', side: 'defense', cat: 'Coverage', level: 2, min: 6,
     skills: ['coverage', 'speed'], positions: ['CB', 'S'], equip: 'A football, a receiver, a thrower',
     summary: 'Defending a pass: run in the receiver’s hip pocket and rake through the hands at the catch.',
     steps: ['Receiver runs a straight go route.', 'Defender runs right on the receiver’s hip.', 'Watch the receiver’s hands — when they go up, the ball is close.', 'Rake one hand down through the hands as the ball arrives. 10 reps.'],
@@ -277,7 +277,7 @@ const DRILLS = [
       { k: 'ball', kf: [[1, 61, 61], [2.5, 41, 18], [2.9, 52, 24]] }],
       caps: [[0, 'Run in the hip pocket'], [1.4, 'Eyes on his hands'], [2.4, 'Hands go up: rake through them']] } },
 
-  { id: 'tip', name: 'Tip drill', side: 'defense', cat: 'Coverage', level: 3, min: 6,
+  { id: 'tip', versus: 'Both twins in line. Log the catch for whoever is in back, then swap spots.', name: 'Tip drill', side: 'defense', cat: 'Coverage', level: 3, min: 6,
     skills: ['coverage', 'catching'], positions: ['CB', 'S', 'LB'], equip: 'A football, both twins in a line',
     summary: 'Turn tipped balls into interceptions. Front player tips it up, back player catches.',
     steps: ['Twins line up one behind the other, 3 yards apart, facing the thrower.', 'Thrower throws a high ball to the front player.', 'Front player tips it UP and backward with fingertips.', 'Back player high-points it. 10 reps, then switch spots.'],
@@ -297,7 +297,7 @@ const DRILLS = [
       { k: 'x', label: '1', kf: [[0, 50, 12], [1.3, 50, 34], [1.9, 50, 36], [2.6, 50, 42], [3.6, 50, 54]] }],
       caps: [[0, 'Approach under control'], [1.3, 'Breakdown: hips low, eyes up'], [2, 'Near foot in, head to the side'], [2.7, 'Wrap the arms and drive the legs']] } },
 
-  { id: 'angle', name: 'Pursuit angles', side: 'defense', cat: 'Tackling', level: 2, min: 6,
+  { id: 'angle', versus: 'One twin runs, the other takes the angle. Log the defender, then switch.', name: 'Pursuit angles', side: 'defense', cat: 'Tackling', level: 2, min: 6,
     skills: ['tackling', 'speed'], positions: ['LB', 'S', 'CB', 'DL'], equip: 'Flags or a sock in the back pocket',
     summary: 'Don’t chase where the runner is — run to where the runner is going.',
     steps: ['Runner starts on one side and runs at an angle toward the far corner.', 'Defender starts on the other side.', 'Defender takes a straight line to the spot ahead of the runner.', 'Break down and pull the flag. 8 reps, switch.'],
@@ -307,7 +307,7 @@ const DRILLS = [
       { k: 'x', label: '1', kf: [[0, 88, 64], [1.9, 72, 30], [2.3, 70, 28]] }],
       caps: [[0, 'Runner heads for the corner'], [0.4, 'Run to where he’s going'], [1.9, 'Break down and pull the flag']] } },
 
-  { id: 'flag', name: 'Flag-pull 1-on-1', side: 'defense', cat: 'Tackling', level: 1, min: 6,
+  { id: 'flag', versus: 'One twin carries, the other pulls the flag. Log the defender, then switch.', name: 'Flag-pull 1-on-1', side: 'defense', cat: 'Tackling', level: 1, min: 6,
     skills: ['tackling', 'footwork'], positions: ['LB', 'S', 'CB'], equip: '4 cones: a 5-yard-wide lane, flags or socks',
     summary: 'Twin vs twin in a narrow lane. Runner tries to get by, defender pulls the flag.',
     steps: ['Make a lane 5 yards wide and 10 yards long.', 'Runner starts at one end, defender at the other.', 'Runner can fake and cut but must stay in the lane.', 'Defender breaks down and pulls the flag. 8 reps, switch.'],

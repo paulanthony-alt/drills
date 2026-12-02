@@ -34,6 +34,16 @@ function migrate(s) {
   const st = s.settings || (s.settings = {});
   if (!st.practices) st.practices = st.weeks && st.days ? st.weeks * Math.max(1, st.days.length) : 30;
   delete st.days; delete st.weeks;
+  /* Older saves kept a drill list and checkmarks per twin; the twins practice together now. */
+  Object.values(s.sessions || {}).forEach((x) => {
+    if (!x.list && x.drills) { x.list = []; Object.values(x.drills).forEach((l) => l.forEach((id) => { if (!x.list.includes(id)) x.list.push(id); })); }
+    delete x.drills;
+    const d = x.done || {};
+    if (Object.values(d).some((v) => v && typeof v === 'object')) {
+      const flat = {}; Object.values(d).forEach((v) => Object.keys(v || {}).forEach((id) => { if (v[id]) flat[id] = true; })); x.done = flat;
+    }
+  });
+  if (s.run && s.run.per) Object.values(s.run.per).forEach((x) => { if (!x.seq) x.seq = []; });
   return s;
 }
 function save() {
@@ -108,31 +118,47 @@ function currentIndex() {
   for (let k = 0; k < totalSessions(); k++) if (!(state.sessions[k] || {}).completed) return k;
   return totalSessions();
 }
-function sessionDrills(k, pid) {
-  const s = state.sessions[k];
-  if (s && s.drills && s.drills[pid]) return s.drills[pid];
+function sessionDrills(k) {
+  const x = state.sessions[k];
+  if (x && x.list) return x.list;
   const ph = Math.max(0, phaseOf(k));
   const list = TEMPLATES[tplOf(k)].phases[ph];
   const out = [];
-  list.forEach((id) => { if (id === '*') out.push(...personalDrills(pid, ph, new Set(list))); else out.push(id); });
+  list.forEach((id) => { if (id === '*') out.push(...teamDrills(k, ph, new Set(list))); else out.push(id); });
   return out;
 }
-function personalDrills(pid, ph, exclude) {
-  const f = focusPositions(pid), picked = [];
-  const pick = (pos, n) => DRILLS
-    .filter((d) => d.positions.includes(pos) && !exclude.has(d.id) && !picked.includes(d.id) && d.metric.type !== 'none')
-    .sort((a, b) => ((a.level > ph + 1) - (b.level > ph + 1)) || ((drillAvg(pid, a.id) ?? -1) - (drillAvg(pid, b.id) ?? -1)) || (b.level - a.level))
-    .slice(0, n).forEach((d) => picked.push(d.id));
-  pick(f.offense, 2); pick(f.defense, 1);
+/* Position day: one offensive drill for each twin's best offensive position, plus one
+   defensive drill (the shared position if they match, otherwise taking turns). */
+function teamDrills(k, ph, exclude) {
+  const picked = [];
+  const pick = (pid, pos) => {
+    const d = DRILLS
+      .filter((x) => x.positions.includes(pos) && !exclude.has(x.id) && !picked.includes(x.id) && x.metric.type !== 'none')
+      .sort((a, b) => ((a.level > ph + 1) - (b.level > ph + 1)) || ((drillAvg(pid, a.id) ?? -1) - (drillAvg(pid, b.id) ?? -1)) || (b.level - a.level))[0];
+    if (d) picked.push(d.id);
+  };
+  const fs = state.players.map((p) => focusPositions(p.id));
+  state.players.forEach((p, i) => pick(p.id, fs[i].offense));
+  const who = fs.every((f) => f.defense === fs[0].defense) ? 0 : Math.floor(k / ROTATION.length) % state.players.length;
+  pick(state.players[who].id, fs[who].defense);
   return picked;
 }
-function ensureSession(k) {
-  if (!state.sessions[k]) state.sessions[k] = { drills: {}, done: {}, started: today() };
-  const s = state.sessions[k];
-  state.players.forEach((p) => { if (!s.drills[p.id]) s.drills[p.id] = sessionDrills(k, p.id); if (!s.done[p.id]) s.done[p.id] = {}; });
-  return s;
+/* Which twin a position-day drill was picked for, e.g. "Leo · WR". */
+function drillFor(id) {
+  const d = DRILL[id];
+  return state.players.map((p) => { const f = focusPositions(p.id); const pos = [f.offense, f.defense].find((x) => d.positions.includes(x)); return pos ? `${p.name} · ${pos}` : null; }).filter(Boolean);
 }
-const isDone = (k, pid, id) => !!(state.sessions[k] && state.sessions[k].done && state.sessions[k].done[pid] && state.sessions[k].done[pid][id]);
+function ensureSession(k) {
+  if (!state.sessions[k]) state.sessions[k] = { list: sessionDrills(k), done: {}, started: today() };
+  const x = state.sessions[k];
+  if (!x.list) x.list = sessionDrills(k);
+  if (!x.done) x.done = {};
+  return x;
+}
+const isDone = (k, id) => !!(state.sessions[k] && state.sessions[k].done && state.sessions[k].done[id] === true);
+/* A drill the position-day slot picked (not one of the template's fixed drills). */
+const isPick = (k, id) => tplOf(k) === 'C' && !TEMPLATES.C.phases[Math.max(0, phaseOf(k))].includes(id);
+const teamNames = () => state.players.map((p) => p.name).join(' & ');
 
 /* ---------------- scoring ---------------- */
 function scoreFor(drill, r) {
@@ -229,37 +255,37 @@ function renderSetup() {
 
 /* ---------------- today ---------------- */
 function renderToday() {
-  const k = currentIndex(), pid = state.ui.player, p = P(pid);
+  const k = currentIndex();
   if (k >= totalSessions()) return renderComplete();
   const tpl = TEMPLATES[tplOf(k)], ph = PHASES[Math.max(0, phaseOf(k))];
-  const ids = sessionDrills(k, pid), drills = ids.map((id) => DRILL[id]);
+  const ids = sessionDrills(k), drills = ids.map((id) => DRILL[id]);
   let acc = 0, doneMin = 0, doneCount = 0, next = null;
   const rows = drills.map((d) => {
-    const done = isDone(k, pid, d.id), mark = pad(acc);
+    const done = isDone(k, d.id), mark = pad(acc);
+    const tags = [d.versus ? 'Twin vs twin' : '', isPick(k, d.id) ? 'For ' + drillFor(d.id).join(', ') : ''].filter((x) => x && x !== 'For ');
     acc += d.min;
     if (done) { doneMin += d.min; doneCount++; } else if (!next) next = d;
     return `<li class="drill${done ? ' is-done' : ''}">
       <span class="drill-mark">${mark}</span>
-      <a class="drill-body" href="#drill-${d.id}"><span class="drill-title">${esc(d.name)}</span><span class="drill-meta">${esc(d.cat)} · ${d.min} min${d.metric.type === 'count' ? ` · ${d.metric.reps} reps` : ''}</span></a>
+      <a class="drill-body" href="#drill-${d.id}"><span class="drill-title">${esc(d.name)}</span><span class="drill-meta">${esc(d.cat)} · ${d.min} min${d.metric.type === 'count' ? ` · ${d.metric.reps} reps` : ''}</span>${tags.length ? `<span class="drill-tag">${esc(tags.join(' · '))}</span>` : ''}</a>
       <button class="check" data-act="check" data-id="${d.id}" aria-pressed="${done}" aria-label="${done ? 'Mark not done' : 'Mark done'}: ${esc(d.name)}"><span class="box">${ICON.check}</span></button></li>`;
   }).join('');
   const pct = acc ? Math.round((doneMin / acc) * 100) : 0;
   const ticks = []; for (let m = 0; m < acc; m += 5) ticks.push(m);
   let focus = `${tpl.focus} ${ph.name}: ${ph.about}`;
   if (tplOf(k) === 'C') {
-    const f = focusPositions(pid);
-    focus = `Built around ${esc(p.name)}’s ${f.auto ? 'best fits' : 'chosen positions'}: ${POSITIONS[f.offense].name} and ${POSITIONS[f.defense].name}.`;
+    focus = 'Both twins do every drill. Each one is picked for one twin’s best position: ' +
+      state.players.map((p) => { const f = focusPositions(p.id); return `${esc(p.name)} → ${POSITIONS[f.offense].name} / ${POSITIONS[f.defense].name}`; }).join(', ') + '.';
   }
   const t = today();
-  const allDone = state.players.every((pl) => sessionDrills(k, pl.id).every((id) => isDone(k, pl.id, id)));
   const cta = next
-    ? `<a href="#run-${next.id}" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">Up next · ${esc(p.name)}</span><span>${esc(next.name)}</span></span>${ICON.arrow}</a>`
-    : `<a href="#finish" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">${allDone ? 'All drills done' : `${esc(p.name)} is done`}</span><span>Finish practice — write a note</span></span>${ICON.arrow}</a>`;
+    ? `<a href="#run-${next.id}" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">Up next · both twins</span><span>${esc(next.name)}</span></span>${ICON.arrow}</a>`
+    : `<a href="#finish" class="btn-primary"><span class="stack-2"><span class="mono cta-eyebrow">All drills done</span><span>Finish practice — write a note</span></span>${ICON.arrow}</a>`;
 
   screen(`
     <header class="pad top stack-16">
       <div class="row-between eyebrow"><span>${fmtDay(t)}</span><span>Practice ${k + 1} of ${totalSessions()} <a href="#team" class="gear" aria-label="Settings">${ICON.gear}</a></span></div>
-      ${playerTabs()}
+      <div class="team-row"><span>${state.players.map((p) => `${esc(p.name)}<small>${p.age}</small>`).join('<i>&amp;</i>')}</span><span class="mono">together</span></div>
       <div class="stack-6">
         <span class="eyebrow">${esc(tpl.name)}</span>
         <h1 class="display">${esc(tpl.headline)}</h1>
@@ -304,10 +330,10 @@ function renderPlan() {
         const x = state.sessions[k] || {}, tpl = TEMPLATES[tplOf(k)], open = state.ui.planOpen === k;
         const status = x.completed ? 'done' : k === cur ? 'now' : 'later';
         const when = x.completed ? 'Done ' + fmtDay(x.date) : x.started ? 'Started ' + fmtDay(x.started) : '';
-        const names = sessionDrills(k, state.players[0].id).filter((id) => id !== 'warmup' && id !== 'pickup').map((id) => DRILL[id].name);
-        const what = tplOf(k) === 'C' ? 'personalised per twin' : names.slice(0, 3).join(', ');
+        const names = sessionDrills(k).filter((id) => id !== 'warmup' && id !== 'pickup').map((id) => DRILL[id].name);
+        const what = tplOf(k) === 'C' ? 'picked for each twin’s best position' : names.slice(0, 3).join(', ');
         const detail = open ? `<div class="plan-detail">
-            ${state.players.map((pl) => `<div><span class="eyebrow">${esc(pl.name)}</span><ol>${sessionDrills(k, pl.id).map((id) => `<li><a href="#drill-${id}">${esc(DRILL[id].name)}</a>${isDone(k, pl.id, id) ? ' ✓' : ''}</li>`).join('')}</ol></div>`).join('')}
+            <div><span class="eyebrow">${esc(teamNames())}</span><ol>${sessionDrills(k).map((id) => `<li><a href="#drill-${id}">${esc(DRILL[id].name)}</a>${isDone(k, id) ? ' ✓' : ''}${isPick(k, id) && drillFor(id).length ? ` <span class="fine">for ${esc(drillFor(id).join(', '))}</span>` : ''}</li>`).join('')}</ol></div>
             ${x.note ? `<p class="plan-note">“${esc(x.note)}”</p>` : ''}
             ${!x.completed && k !== cur ? `<button class="btn-secondary" data-act="runSession" data-k="${k}">Do this one next</button>` : ''}
             ${k === cur ? `<a class="btn-secondary as-btn" href="#today">Open this practice</a>` : ''}
@@ -395,52 +421,52 @@ function renderDrill(id) {
 let tickTimer = null;
 function newRun(id) {
   const k = currentIndex();
-  const inSession = k < totalSessions() && state.players.some((p) => sessionDrills(k, p.id).includes(id));
-  const per = {}; state.players.forEach((p) => { per[p.id] = { yes: 0, no: 0, laps: [], lapStart: null, rating: null }; });
+  const inSession = k < totalSessions() && sessionDrills(k).includes(id);
+  const per = {}; state.players.forEach((p) => { per[p.id] = { yes: 0, no: 0, seq: [], laps: [], lapStart: null, rating: null }; });
   return { drill: id, sess: inSession ? k : null, elapsed: 0, running: false, last: null, per, showDiagram: true };
 }
 function runElapsed(r) { return r.elapsed + (r.running ? (Date.now() - r.last) / 1000 : 0); }
 function renderRun(id) {
   const d = DRILL[id]; if (!d) return go('#today');
   if (!state.run || state.run.drill !== id) { state.run = newRun(id); save(); }
-  const r = state.run, pid = state.ui.player, me = r.per[pid] || (r.per[pid] = { yes: 0, no: 0, laps: [], lapStart: null, rating: null });
-  const m = d.metric, el = runElapsed(r);
-  let pos = '';
-  if (r.sess != null) { const list = sessionDrills(r.sess, pid); const i = list.indexOf(id); pos = i >= 0 ? `Drill ${i + 1} of ${list.length}` : 'Extra drill'; }
-  else pos = 'Practice drill';
+  const r = state.run, m = d.metric, el = runElapsed(r);
+  state.players.forEach((p) => { if (!r.per[p.id]) r.per[p.id] = { yes: 0, no: 0, seq: [], laps: [], lapStart: null, rating: null }; });
+  let pos = 'Practice drill';
+  if (r.sess != null) { const list = sessionDrills(r.sess); const i = list.indexOf(id); pos = i >= 0 ? `Drill ${i + 1} of ${list.length}` : 'Extra drill'; }
+  const duo = (fn) => `<div class="duo">${state.players.map((p) => `<div class="duo-col"><span class="duo-name">${esc(p.name)}</span>${fn(p, r.per[p.id])}</div>`).join('')}</div>`;
   let metric = '';
   if (m.type === 'count') {
-    const thrown = me.yes + me.no, n = Math.max(m.reps, thrown);
-    metric = `
-      <div class="counters">
-        <button class="counter" data-act="yes"><span>${esc(m.yes)}</span><b>${me.yes}</b></button>
-        <button class="counter subtle" data-act="no"><span class="c2">${esc(m.no)}</span><b class="hot">${me.no}</b></button>
-      </div>
-      <div class="stack-8">
-        <div class="row-between mono tiny-dark"><span>${thrown} of ${m.reps} reps${thrown ? ` · <button class="link-dark" data-act="undoRep">undo</button>` : ''}</span><span>${thrown ? Math.round((me.yes / thrown) * 100) + '% ' + esc(m.yes.toLowerCase()) : '—'}</span></div>
-        <div class="throws" aria-hidden="true" style="grid-template-columns:repeat(${n},1fr)">${(me.seq || []).concat(Array(Math.max(0, n - thrown)).fill('')).map((c) => `<span class="${c}"></span>`).join('')}</div>
-      </div>`;
+    metric = duo((p, me) => {
+      const done = me.yes + me.no, n = Math.max(m.reps, done);
+      return `<button class="counter" data-act="yes" data-pid="${p.id}" aria-label="${esc(p.name)}: ${esc(m.yes)}"><span>${esc(m.yes)}</span><b>${me.yes}</b></button>
+        <button class="counter subtle short" data-act="no" data-pid="${p.id}" aria-label="${esc(p.name)}: ${esc(m.no)}"><span class="c2">${esc(m.no)}</span><b class="hot">${me.no}</b></button>
+        <div class="row-between mono tiny-dark"><span>${done}/${m.reps}${done ? ` · ${Math.round((me.yes / done) * 100)}%` : ''}</span>${done ? `<button class="link-dark" data-act="undoRep" data-pid="${p.id}">undo</button>` : ''}</div>
+        <div class="throws" aria-hidden="true" style="grid-template-columns:repeat(${n},1fr)">${me.seq.concat(Array(Math.max(0, n - done)).fill('')).map((c) => `<span class="${c}"></span>`).join('')}</div>`;
+    });
   } else if (m.type === 'time') {
-    const best = me.laps.length ? Math.min(...me.laps) : null;
-    metric = `
-      <button class="counter wide${me.lapStart ? ' live' : ''}" data-act="lap"><span>${me.lapStart ? 'Stop — crossed the line' : 'Start rep — on “go”'}</span><b id="lapClock">${me.lapStart ? ((Date.now() - me.lapStart) / 1000).toFixed(2) : best ? best.toFixed(2) : '0.00'}</b></button>
-      <div class="row-between mono tiny-dark"><span>${me.laps.length} reps · best ${best ? best.toFixed(2) + ' s' : '—'}${me.laps.length ? ` · <button class="link-dark" data-act="undoLap">undo</button>` : ''}</span><span>great: under ${m.fast} s</span></div>
-      <p class="laps mono">${me.laps.map((l) => `<span class="${l === best ? 'best' : ''}">${l.toFixed(2)}</span>`).join('')}</p>`;
+    metric = duo((p, me) => {
+      const best = me.laps.length ? Math.min(...me.laps) : null;
+      return `<button class="counter${me.lapStart ? ' live' : ''}" data-act="lap" data-pid="${p.id}" aria-label="${esc(p.name)}: ${me.lapStart ? 'stop' : 'start'} rep"><span>${me.lapStart ? 'Stop' : 'Start rep'}</span><b class="lapc" data-lap="${p.id}">${me.lapStart ? ((Date.now() - me.lapStart) / 1000).toFixed(2) : best ? best.toFixed(2) : '0.00'}</b></button>
+        <div class="row-between mono tiny-dark"><span>${me.laps.length} reps · best ${best ? best.toFixed(2) : '—'}</span>${me.laps.length ? `<button class="link-dark" data-act="undoLap" data-pid="${p.id}">undo</button>` : ''}</div>
+        <p class="laps mono">${me.laps.map((l) => `<span class="${l === best ? 'best' : ''}">${l.toFixed(2)}</span>`).join('')}</p>`;
+    }) + `<p class="fine-dark">Race them side by side: tap both Starts on “go”, each Stop as they cross. Great is under ${m.fast} s.</p>`;
   } else if (m.type === 'rating') {
     const labels = ['Learning it', 'Getting there', 'Okay', 'Good', 'Nailed it'];
-    metric = `
-      <div class="stack-8"><span class="eyebrow">${esc(m.label)} — tap one</span>
-      <div class="rating" role="radiogroup" aria-label="${esc(m.label)}">${[1, 2, 3, 4, 5].map((n) => `<button role="radio" aria-checked="${me.rating === n}" data-act="rate" data-n="${n}"><b>${n}</b><span>${labels[n - 1]}</span></button>`).join('')}</div></div>`;
+    metric = `<div class="stack-12"><span class="eyebrow">${esc(m.label)} — 1 learning it · 5 nailed it</span>${state.players.map((p) => {
+      const me = r.per[p.id];
+      return `<div class="stack-6"><span class="duo-name">${esc(p.name)}${me.rating ? ` <span class="mono">· ${labels[me.rating - 1]}</span>` : ''}</span>
+        <div class="rating" role="radiogroup" aria-label="${esc(p.name)}: ${esc(m.label)}">${[1, 2, 3, 4, 5].map((n) => `<button role="radio" aria-checked="${me.rating === n}" data-act="rate" data-pid="${p.id}" data-n="${n}" aria-label="${n}: ${labels[n - 1]}"><b>${n}</b></button>`).join('')}</div></div>`;
+    }).join('')}</div>`;
   } else {
     metric = `<p class="run-free">No counting — just play. Show the play from the <a href="#plays">Plays</a> tab before each snap.</p>`;
   }
+  if (d.versus) metric = `<p class="vs-note"><b>Twin vs twin.</b> ${esc(d.versus)}</p>` + metric;
   screen(`
     <div class="scroll pad top-sm stack-18" style="padding-bottom:16px">
       <div class="row-between" style="align-items:center">
         <a href="#today" class="back">${ICON.back}Today</a>
         <span class="eyebrow">${pos}</span>
       </div>
-      ${playerTabs(true)}
       <div class="stack-8">
         <h1 class="display" style="font-size:36px;line-height:1.02">${esc(d.name)}</h1>
         <p class="run-cue">${esc(d.summary)}</p>
@@ -466,8 +492,7 @@ function renderRun(id) {
   tickTimer = setInterval(() => {
     if (!location.hash.startsWith('#run-') || !state.run) return clearInterval(tickTimer);
     const c = $('#clock'); if (c) { const e = runElapsed(state.run); c.textContent = fmtClock(e); c.classList.toggle('over', e > d.min * 60); }
-    const me2 = state.run.per[state.ui.player], lc = $('#lapClock');
-    if (lc && me2 && me2.lapStart) lc.textContent = ((Date.now() - me2.lapStart) / 1000).toFixed(2);
+    app.querySelectorAll('[data-lap]').forEach((lc) => { const x = state.run.per[lc.dataset.lap]; if (x && x.lapStart) lc.textContent = ((Date.now() - x.lapStart) / 1000).toFixed(2); });
   }, 50);
 }
 function finishDrill() {
@@ -485,7 +510,7 @@ function finishDrill() {
   });
   if (r.sess != null) {
     const s = ensureSession(r.sess);
-    state.players.forEach((p) => { if (s.drills[p.id].includes(d.id)) s.done[p.id][d.id] = true; });
+    s.done[d.id] = true;
   }
   state.run = null; save();
   toast(saved ? `Saved ${saved === 1 ? 'one result' : 'both results'}` : 'Marked done');
@@ -501,10 +526,10 @@ function renderFinish() {
   screen(`
     <div class="scroll pad top stack-22">
       <div class="stack-6"><span class="eyebrow">${fmtDay(today())} · S${k + 1} · ${esc(tpl.name)}</span><h1 class="display">Practice done.</h1></div>
+      <p class="lede">${esc(teamNames())} got through ${sessionDrills(k).filter((id) => isDone(k, id)).length} of ${sessionDrills(k).length} drills together.</p>
       ${state.players.map((p) => {
-        const ids = sessionDrills(k, p.id), done = ids.filter((id) => isDone(k, p.id, id)).length;
         const mine = todays.filter((r) => r.pid === p.id), best = mine.slice().sort((a, b) => b.score - a.score)[0];
-        return `<div class="stack-8"><div class="section-head"><h2>${esc(p.name)}</h2><span>${done}/${ids.length} drills</span></div>
+        return `<div class="stack-8"><div class="section-head"><h2>${esc(p.name)}</h2><span>${mine.length} logged</span></div>
           <dl class="stats"><div><dt>Logged</dt><dd>${mine.length}</dd></div><div><dt>Avg score</dt><dd>${mine.length ? Math.round(avg(mine.map((r) => r.score))) : '—'}</dd></div>
           <div><dt>Best</dt><dd class="sm">${best ? esc(DRILL[best.drill].name) + ' ' + fmtResult(best) : '—'}</dd></div></dl></div>`;
       }).join('')}
@@ -552,7 +577,7 @@ function renderProgress() {
   const pid = state.ui.player, p = P(pid), rs = resultsFor(pid);
   const sessionsDone = Object.values(state.sessions).filter((s) => s.completed).length;
   const minutes = Object.entries(state.sessions).filter(([, s]) => s.completed).reduce((sum, [, s]) =>
-    sum + Object.keys(s.done[pid] || {}).reduce((a, id) => a + (DRILL[id] ? DRILL[id].min : 0), 0), 0);
+    sum + Object.keys(s.done || {}).reduce((a, id) => a + (DRILL[id] ? DRILL[id].min : 0), 0), 0);
   const weekAgo = iso(new Date(Date.now() - 7 * 864e5));
   const skills = Object.entries(SKILLS).map(([k, name]) => {
     const now = skillScore(pid, k), before = skillScore(pid, k, { before: weekAgo });
@@ -599,7 +624,18 @@ function renderProgress() {
         <div class="bar-axis" style="grid-template-columns:repeat(${nW},1fr)">${dayKeys.map((dk, i) => `<span${i === dayKeys.length - 1 ? ' class="cur"' : ''}>${dk.slice(8)}/${dk.slice(5, 7)}</span>`).join('')}</div>` : '<p class="fine">Bars show up after the first logged drill.</p>'}
       </section>
       <section>
-        <div class="section-head"><h2>Skills</h2><span>Level 1–5</span></div>
+        <div class="section-head"><h2>Side by side</h2><span>Level 1–5</span></div>
+        <div class="vs-table" role="table" aria-label="Skill levels for both twins">
+          <div class="vs-row vs-head" role="row"><span role="columnheader">Skill</span>${state.players.map((pl) => `<span role="columnheader" class="${pl.id === pid ? 'me' : ''}">${esc(pl.name)}</span>`).join('')}</div>
+          ${Object.entries(SKILLS).map(([sk, nm]) => {
+            const lv = state.players.map((pl) => levelOf(skillScore(pl.id, sk)));
+            const top = Math.max(...lv);
+            return `<div class="vs-row" role="row"><span role="cell">${nm}</span>${lv.map((l, i) => `<span role="cell" class="mono${l && l === top && lv.filter((x) => x === top).length === 1 ? ' lead' : ''}${state.players[i].id === pid ? ' me' : ''}">${l || '—'}</span>`).join('')}</div>`;
+          }).join('')}
+        </div>
+      </section>
+      <section>
+        <div class="section-head"><h2>${name}’s skills</h2><span>Level 1–5</span></div>
         ${skills.map((s) => `<div class="skill"><span class="skill-name">${s.name}${s.up ? '<em>up this week</em>' : ''}</span>
           <span class="hashes" role="img" aria-label="${s.name}: level ${s.lvl} of 5">${[1, 2, 3, 4, 5].map((i) => `<span class="${i <= s.lvl ? 'on' : ''}"></span>`).join('')}</span>
           <span class="mono lvl">${s.lvl || '—'}</span></div>`).join('')}
@@ -653,23 +689,24 @@ function go(hash) { if (location.hash === hash) route(); else location.hash = ha
 const ACTIONS = {
   player: (b) => { state.ui.player = b.dataset.pid; save(); route(); },
   check: (b) => {
-    const k = currentIndex(), s = ensureSession(k), pid = state.ui.player;
-    s.done[pid][b.dataset.id] = !s.done[pid][b.dataset.id]; save(); route();
+    const s = ensureSession(currentIndex()), id = b.dataset.id;
+    if (s.done[id]) delete s.done[id]; else s.done[id] = true;
+    save(); route();
   },
   planOpen: (b) => { const k = +b.dataset.k; state.ui.planOpen = state.ui.planOpen === k ? null : k; save(); route(); },
   runSession: (b) => { state.cur = +b.dataset.k; state.ui.planOpen = null; save(); go('#today'); toast(`S${state.cur + 1} is up next`); },
   side: (b) => { state.ui.side = b.dataset.side; save(); route(); },
   pos: (b) => { state.ui.pos = b.dataset.pos || null; save(); route(); },
-  yes: () => rep('c'), no: () => rep('d'),
-  undoRep: () => { const me = state.run.per[state.ui.player], last = (me.seq || []).pop(); if (last === 'c') me.yes--; else if (last === 'd') me.no--; save(); route(); },
-  lap: () => {
-    const me = state.run.per[state.ui.player];
+  yes: (b) => rep('c', b.dataset.pid), no: (b) => rep('d', b.dataset.pid),
+  undoRep: (b) => { const me = state.run.per[b.dataset.pid], last = me.seq.pop(); if (last === 'c') me.yes--; else if (last === 'd') me.no--; save(); route(); },
+  lap: (b) => {
+    const me = state.run.per[b.dataset.pid];
     if (me.lapStart) { me.laps.push(Math.round((Date.now() - me.lapStart) / 10) / 100); me.lapStart = null; }
     else me.lapStart = Date.now();
     save(); route();
   },
-  undoLap: () => { state.run.per[state.ui.player].laps.pop(); save(); route(); },
-  rate: (b) => { state.run.per[state.ui.player].rating = +b.dataset.n; save(); route(); },
+  undoLap: (b) => { state.run.per[b.dataset.pid].laps.pop(); save(); route(); },
+  rate: (b) => { const me = state.run.per[b.dataset.pid], n = +b.dataset.n; me.rating = me.rating === n ? null : n; save(); route(); },
   clock: () => {
     const r = state.run;
     if (r.running) { r.elapsed = runElapsed(r); r.running = false; }
@@ -711,9 +748,8 @@ const ACTIONS = {
     state = null; cloudWrite(); go('#setup');
   }
 };
-function rep(kind) {
-  const me = state.run.per[state.ui.player];
-  me.seq = me.seq || [];
+function rep(kind, pid) {
+  const me = state.run.per[pid];
   if (kind === 'c') me.yes++; else me.no++;
   me.seq.push(kind);
   if (!state.run.running && !state.run.elapsed) { state.run.running = true; state.run.last = Date.now(); state.run.showDiagram = false; }
